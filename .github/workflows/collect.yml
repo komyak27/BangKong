@@ -1,0 +1,41 @@
+name: Снимок источников афиши
+# Облачная задача не может открыть сайты сама, поэтому их читает GitHub и кладёт текст в ветку data.
+on:
+  schedule:
+    - cron: '17 22 28-31 12 *'   # 05:17 по Бангкоку
+    - cron: '17 22 1-9 1 *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/collect.yml']
+permissions:
+  contents: write
+concurrency:
+  group: collect
+  cancel-in-progress: true
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: claude/events
+      - name: Собрать кандидатов и страницы
+        run: |
+          set -u
+          if [ "$(TZ=Asia/Bangkok date +%F)" \> "2027-01-10" ]; then echo "афиша закончилась"; exit 0; fi
+          mkdir -p out
+          python3 collect.py > out/candidates.txt
+          grep -oE 'https://[^ |<>()]+' out/candidates.txt | awk '!s[$0]++' | head -n 100 > urls.txt
+          python3 page.py $(cat urls.txt) > out/pages.txt || true
+          TZ=Asia/Bangkok date '+%F %H:%M' > out/at.txt
+          head -n 2 out/candidates.txt; wc -c out/*
+      - name: Выложить в ветку data
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          [ -s out/at.txt ] || exit 0
+          cd out && git init -q -b data && git add -A
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -qm "Снимок источников $(cat at.txt)"
+          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
