@@ -5,12 +5,13 @@ sys.stdout.reconfigure(encoding='utf-8')
 END=D.date(2027,1,10);H=os.path.dirname(os.path.abspath(__file__))
 TODAY=D.date.fromisoformat(sys.argv[1]) if len(sys.argv)>1 and re.fullmatch(r"\d{4}-\d\d-\d\d",sys.argv[1]) else (D.datetime.now(D.timezone.utc)+D.timedelta(hours=7)).date()
 UA={'User-Agent':'Mozilla/5.0 (compatible; events-reader/1.0)'}
-def get(u):
+def get(u,quiet=False):
     for i in range(2):
         try:
             with urllib.request.urlopen(urllib.request.Request(u,headers=UA),timeout=25) as r:return r.read().decode('utf-8','replace')
         except Exception as e:err=e
-    print('НЕ ОТКРЫЛОСЬ',u,str(err)[:80]);return ''
+    if not quiet:print('НЕ ОТКРЫЛОСЬ',u,str(err)[:80])
+    return ''
 def text(t):
     t=re.sub(r'(?s)<(script|style|svg)[^>]*>.*?</\1>','',t);t=re.sub(r'<a [^>]*href="([^"]+)"[^>]*>',r'\n[\1]\n',t)
     return [x.strip() for x in html.unescape(re.sub(r'<[^>]+>','\n',t)).split('\n') if x.strip()]
@@ -24,14 +25,15 @@ def nights(d):
     while i<len(L)-4:
         m=re.match(r'\[(/event/[^\]]+)\]$',L[i])
         if m:
-            j=i+1;n='';v='';t='';a=''
+            j=i+1;n='';v='';t='';a='';pop=''
             while j<len(L) and j<i+14:
                 if L[j]==L[i] and not n:n=L[j+1]
                 elif L[j].startswith('[/venue/') and not v:v=L[j+1]
                 elif re.match(r'\d\d?:\d\d [AP]M',L[j]):t=h24(L[j]);break
+                elif v and not pop and re.fullmatch(r'[\d.,]+K?',L[j]):pop=L[j]
                 elif j==i+1:a=L[j]
                 j+=1
-            if n and v:o.append((str(d),t,n,v+(', '+a if a and a!='Trending' else ''),'https://bangkok-nights.com'+m[1]))
+            if n and v:o.append((str(d),t,n,v+(', '+a if a and a!='Trending' else '')+(' | счётчик BN '+pop if pop else '')+(' | в тренде BN' if 'Trending' in L[i+1:j] else ''),'https://bangkok-nights.com'+m[1]))
             i=j
         i+=1
     return o
@@ -75,12 +77,28 @@ def comedy():
                         o.append((s[:10],s[11:16],x.get('name',''),(l.get('name','') if isinstance(l,dict) else '')+(f" | цена {f.get('price')} {f.get('priceCurrency','')}" if isinstance(f,dict) and f.get('price') is not None else ''),x.get('url') or u))
                     else:q+=x.values()
     return o
+def ra():
+    # Resident Advisor: список по Бангкоку (область 453) с числом заинтересованных и ценой от организатора
+    Q='query GET_EVENT_LISTINGS($filters: FilterInputDtoInput, $pageSize: Int, $page: Int){eventListings(filters:$filters,pageSize:$pageSize,page:$page){data{event{title startTime endTime contentUrl interestedCount cost venue{name}}} totalResults}}'
+    o=[]
+    for pg in (1,2,3):
+        q={'operationName':'GET_EVENT_LISTINGS','variables':{'filters':{'areas':{'eq':453},'listingDate':{'gte':str(TODAY)+'T00:00:00.000Z','lte':str(END)+'T23:59:59.000Z'}},'pageSize':50,'page':pg},'query':Q}
+        try:
+            r=urllib.request.Request('https://ra.co/graphql',data=json.dumps(q).encode(),headers={**UA,'Content-Type':'application/json','Referer':'https://ra.co/events/th/bangkok'})
+            with urllib.request.urlopen(r,timeout=25) as f:d=json.load(f)
+        except Exception as e:print('НЕ ОТКРЫЛОСЬ https://ra.co/graphql',str(e)[:80]);break
+        L=((d.get('data') or {}).get('eventListings') or {}).get('data') or []
+        for x in L:
+            e=x.get('event') or {};s=e.get('startTime') or '';z=(e.get('endTime') or '')[11:16]
+            if len(s)>=16:o.append((s[:10],s[11:16],e.get('title') or '',((e.get('venue') or {}).get('name') or '')+(', до '+z if z else '')+f" | интерес RA {e.get('interestedCount') or 0}"+(f" | цена RA {e['cost']}" if e.get('cost') else ''),'https://ra.co'+(e.get('contentUrl') or '')))
+        if len(L)<50:break
+    return o
 w=lambda s:set(re.findall(r'[a-z0-9]{3,}',s.lower()))-{'the','bar','club','bangkok','bkk','night','with','and','new','year','party','january','december','live','countdown','eve','sukhumvit','thonglor','silom','rca','asok','nana','soi','ekkamai','chatuchak','ratchayothin','rama','silom','до'}
 if __name__=='__main__':
     days=[TODAY+D.timedelta(i) for i in range((END-TODAY).days+1)]
     with F.ThreadPoolExecutor(4) as p:
-        js=[p.submit(nights,d) for d in days]+[p.submit(f) for f in (phangan,rave,sacristy,comedy)];R=[j.result() for j in js]
-    print('найдено: bangkok-nights',sum(map(len,R[:-4])),'phangan',len(R[-4]),'rave',len(R[-3]),'sacristy',len(R[-2]),'comedy',len(R[-1]))
+        js=[p.submit(nights,d) for d in days]+[p.submit(f) for f in (phangan,rave,sacristy,comedy,ra)];R=[j.result() for j in js]
+    print('найдено: bangkok-nights',sum(map(len,R[:-5])),'phangan',len(R[-5]),'rave',len(R[-4]),'sacristy',len(R[-3]),'comedy',len(R[-2]),'ra',len(R[-1]))
     K=json.load(open(H+'/known.json',encoding='utf-8'));N=json.load(open(H+'/events.json',encoding='utf-8'))['rows'] if os.path.exists(H+'/events.json') else []
     K=[k for k in K+N if k[1]>=str(TODAY)];urls={k[7].rstrip('/') for k in K};seen=set();out=[]
     for r in sorted({x for l in R for x in l}):

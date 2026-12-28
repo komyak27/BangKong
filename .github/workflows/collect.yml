@@ -27,7 +27,7 @@ jobs:
           if [ "$(TZ=Asia/Bangkok date +%F)" \> "2027-01-10" ]; then echo "афиша закончилась"; exit 0; fi
           mkdir -p out
           python3 collect.py > out/candidates.txt
-          grep -oE 'https://[^ |<>()]+' out/candidates.txt | awk '!s[$0]++' | head -n 100 > urls.txt
+          grep -oE 'https://[^ |<>()]+' out/candidates.txt | grep -v '^https://ra\.co' | awk '!s[$0]++' | head -n 100 > urls.txt
           python3 page.py $(cat urls.txt) > out/pages.txt || true
           TZ=Asia/Bangkok date '+%F %H:%M' > out/at.txt
           head -n 2 out/candidates.txt; wc -c out/*

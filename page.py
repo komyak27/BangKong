@@ -14,7 +14,8 @@ def evs(q):
             if x.get('startDate'):yield x
             else:q+=x.values()
 def one(u):
-    t=get(u);o=['##### '+u]
+    t=get(u,True);o=['##### '+u]
+    if not t:return o[0]+'\n  страница не открылась, фактов нет'
     for b in re.findall(r'(?s)<script[^>]*ld\+json[^>]*>(.*?)</script>',t):
         try:j=json.loads(b)
         except ValueError:continue
@@ -28,4 +29,12 @@ def one(u):
     if i is not None:o.append('  текст: '+' / '.join(L[i:i+16])[:700])
     return '\n'.join(o)
 if __name__=='__main__':
-    with F.ThreadPoolExecutor(4) as p:print('\n'.join(p.map(one,sys.argv[1:])))
+    # к одному сайту ходим по очереди с паузой, разные сайты читаем одновременно
+    import time,urllib.parse
+    G={}
+    for u in dict.fromkeys(sys.argv[1:]):G.setdefault(urllib.parse.urlsplit(u).netloc,[]).append(u)
+    def host(us):
+        o=[]
+        for u in us:o.append(one(u));time.sleep(1)
+        return o
+    with F.ThreadPoolExecutor(6) as p:print('\n'.join(x for l in p.map(host,G.values()) for x in l))
